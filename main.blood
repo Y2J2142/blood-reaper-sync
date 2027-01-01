@@ -1,0 +1,156 @@
+namespace blood_reaper_sync
+
+extern service NativeSync {
+    fn guitar_pro_record() -> i32 = "sendRecord"
+}
+
+pub struct AppState {
+    reaper: reaper_handler.ReaperSession,
+    status: str
+}
+@derive(Copy)
+pub enum Msg {
+    Record,
+    Stop
+}
+
+@derive(Eq, Show, Copy)
+pub enum ActionError {
+    Reaper,
+    WindowNotFound,
+    ForegroundFailed,
+    SendFailed,
+}
+
+pub fn native_action_error(result: i32) -> Option<ActionError> {
+    match result {
+        0i32 => Option.None,
+        -1i32 => Option.Some(ActionError.WindowNotFound),
+        -2i32 => Option.Some(ActionError.ForegroundFailed),
+        -3i32 => Option.Some(ActionError.SendFailed),
+        _ => Option.Some(ActionError.SendFailed),
+    }
+}
+
+pub fn start_guitar_pro() -> ()
+    needs { NativeSync }
+    fails { ActionError }
+{
+    let result = NativeSync.guitar_pro_record()
+    if native_action_error(result) is .Some(error) { fail error }
+}
+
+priv fn send_reaper(s: AppState, command: [reaper_handler.Command]) -> ()
+    needs { http.Client }
+    fails { ActionError }
+{
+    match try s.reaper.send(command) {
+        .Ok(_) => (),
+        .Err(_) => fail .Reaper,
+    }
+}
+
+priv fn draw(s: AppState, mut v: tui.View<Msg>) {
+    v.col(tui.Box { padding: .all(1) }) { mut v =>
+        v.text("${s.status}")
+        v.button("Record", "Start Recording", .Record)
+        v.button("Stop", "Stop Recording", .Stop)
+    }
+}
+
+priv fn update(mut s: AppState, msg: Msg) -> tui.Action
+    needs { http.Client, NativeSync }
+{
+    match msg {
+        .Record => {
+            s.status = match try {
+                send_reaper(s, [reaper_handler.Command.ResetCursor, reaper_handler.Command.Record])?
+                start_guitar_pro()?
+            } {
+                .Ok(_) => "Recording",
+                .Err(e) => "Record start failed: $e",
+            }
+
+            tui.Action.Redraw
+        }
+        .Stop => {
+            s.status = match try {
+                send_reaper(s, [reaper_handler.Command.Stop, reaper_handler.Command.ResetCursor])?
+                start_guitar_pro()?
+            } {
+                .Ok(_) => "Recording stopped",
+                .Err(e) => "Stop failed: $e",
+            }
+
+            tui.Action.Redraw
+        }
+    }
+}
+
+
+pub fn main() -> u8
+needs { std.sys.Host }
+{
+    
+    let reaper = reaper_handler.ReaperSession.new("http://127.0.0.1:8080")
+    let state = AppState {
+        reaper,
+        status: "Ready"
+    }
+    let reactor_cfg = http.ClientReactorConfig {
+        allow_http: true,
+        allow_private_ips: true,
+    }
+
+   
+    provide {
+        NativeSync,
+        std.os.Libc,
+        std.os.ExitCleanup,
+        terminal.HostSys,
+        terminal.TermWakeCtlSys,
+        terminal.TermWakeSys,
+        tls.Disabled,
+        std.tasks.PoolTasks,
+        http.DnsLookup,
+        http.Client.Reactor(reactor_cfg)
+    } {
+        let tui_cfg = tui.RunConfig { title: "GPSync"} 
+        let rt = tui.Runtime.new<Msg>(80, 24, ui.tokens.Theme.Dark, terminal.caps_from_env(), tui_cfg)
+        let wake = terminal.WakeChannel.open()
+        defer terminal.WakeChannel.close(move wake)
+        let inbox = std.sync.Channel.new<Msg>(16)
+        defer std.sync.Channel.release(inbox)
+
+        let status = tui.run(
+            mut rt,
+            mut state,
+            tui_cfg,
+            wake,
+            inbox,
+            { mut s, mut v => draw(s, mut v) },
+            { mut s, move msg => update(mut s, msg) },
+            { mut s, ev, _rx =>
+                if tui.matches_chord(
+                    tui.chord('r', 0),
+                    ev,
+                ) {
+                    update(mut s, .Record)
+                } else if tui.matches_chord(
+                    tui.chord('s', 0),
+                    ev,
+                ) {
+                    update(mut s, .Stop)
+                } else if tui.matches_chord(
+                    tui.chord('q', 0),
+                    ev,
+                ) {
+                    tui.Action.Quit
+                } else {
+                    tui.Action.None
+                }
+            }
+        )
+        if status == 0 {0} else {1}
+    }
+}

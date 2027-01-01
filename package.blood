@@ -1,0 +1,55 @@
+Package {
+    name: "blood_reaper_sync"
+    entry: "blood_reaper_sync.main"
+    caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio, .Tty]
+    deps: [
+        Dep {
+            name: "http"
+            source: .Blood
+            caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler]
+        }
+        Dep {
+            name: "tls"
+            source: .Blood
+            caps: [.Fs]
+        }
+        Dep {
+            name: "terminal"
+            source: .Blood
+            caps: [.Env]
+            allow_ffi: true
+        }
+        Dep {
+            name: "tui"
+            source: .Blood
+            caps: [.Env]
+            allow_ffi: true
+        }
+        Dep {
+            name: "ui.tokens"
+            source: .Blood
+        }
+    ]
+    grants: [
+        Grant {
+            via: ["http", "schedule"]
+            source: .Blood
+            caps: [.Clock]
+        }
+        Grant {
+            via: ["http", "tls.io"]
+            source: .Blood
+            caps: [.Fs, .Net]
+        }
+    ]
+    ffi: Ffi {
+        symbols: ["sendRecord"]
+        common: Link {
+            c_sources: ["native_sync.cpp"]
+            c_flags: ["-std=c++2c", "-DWIN32_LEAN_AND_MEAN", "-DNOMINMAX"]
+        }
+        windows: Link {
+            libs: ["user32"]
+        }
+    }
+}

@@ -1,0 +1,37 @@
+namespace reaper_handler
+
+@derive(Show, Copy)
+pub enum Command {
+    Record,
+    Stop,
+    ResetCursor,
+}
+
+pub fn match_id(command: Command) -> u32 {
+    match command {
+        Command.Record => 1013u32,
+        Command.Stop => 40667u32,
+        Command.ResetCursor => 40630u32,
+    }
+}
+
+pub struct ReaperSession {
+    url: str
+}
+
+
+pub fn ReaperSession.new(move url: str) -> ReaperSession {
+    ReaperSession { url }
+}
+
+
+
+pub fn ReaperSession.send(session: ReaperSession, commands: [Command]) 
+    needs { http.Client }
+    fails { http.ClientError } {
+        let ids = std.text.join(["${match_id(c)}" for c in commands], ";")
+        let request = http.ClientRequest.get(
+            "${session.url}/_/$ids"
+        ).with_timeout(http.ClientTimeout { connect_ms: 500, total_ms: 1000 })
+        let _ = http.Client.execute(request)?.filter_status_ok()?
+    }

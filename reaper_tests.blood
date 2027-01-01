@@ -1,0 +1,49 @@
+namespace reaper_handler
+
+test "REAPER command IDs map to known action IDs" {
+    assert match_id(Command.Record) == 1013u32
+    assert match_id(Command.Stop) == 40667u32
+    assert match_id(Command.ResetCursor) == 40630u32
+}
+
+test "REAPER record command reaches the HTTP stub" {
+    provide { http.Client.Stub(.empty()) } {
+        http.ClientStubCtrl.on_get("/_/1013", 200, "")
+        let session = ReaperSession.new("http://127.0.0.1:8080")
+        session.send([Command.Record])?
+    }
+}
+
+test "REAPER stop command reaches the HTTP stub" {
+    provide { http.Client.Stub(.empty()) } {
+        http.ClientStubCtrl.on_get("/_/40667", 200, "")
+        let session = ReaperSession.new("http://127.0.0.1:8080")
+        session.send([Command.Stop])?    
+    }
+}
+
+test "REAPER reset-cursor command reaches the HTTP stub" {
+    provide { http.Client.Stub(.empty()) } {
+        http.ClientStubCtrl.on_get("/_/40630", 200, "")
+        let session = ReaperSession.new("http://127.0.0.1:8080")
+        session.send([Command.ResetCursor])?
+    }
+}
+
+test "REAPER batches multiple commands with semicolons" {
+    provide { http.Client.Stub(.empty()) } {
+        http.ClientStubCtrl.on_get("/_/40630;1013", 200, "")
+        http.ClientStubCtrl.on_get("/_/40667;40630", 200, "")
+        let session = ReaperSession.new("http://127.0.0.1:8080")
+        session.send([Command.ResetCursor, Command.Record])?
+        session.send([Command.Stop, Command.ResetCursor])?
+    }
+}
+
+test "REAPER non-2xx status fails send" {
+    provide { http.Client.Stub(.empty()) } {
+        http.ClientStubCtrl.on_get("/_/1013", 500, "error")
+        let session = ReaperSession.new("http://127.0.0.1:8080")
+        assert (try session.send([Command.Record])) is .Err(_)
+    }
+}

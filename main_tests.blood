@@ -1,0 +1,49 @@
+namespace blood_reaper_sync
+
+test "native success has no action error" {
+    assert native_action_error(0i32) is Option.None
+}
+
+test "native window failure maps to WindowNotFound" {
+    assert native_action_error(-1i32) == Option.Some(ActionError.WindowNotFound)
+}
+
+test "native foreground failure maps to ForegroundFailed" {
+    assert native_action_error(-2i32) == Option.Some(ActionError.ForegroundFailed)
+}
+
+test "native SendInput failure maps to SendFailed" {
+    assert native_action_error(-3i32) == Option.Some(ActionError.SendFailed)
+}
+
+test "unknown native failure maps to SendFailed" {
+    assert native_action_error(-999i32) == Option.Some(ActionError.SendFailed)
+}
+
+test "send_reaper succeeds on 200 and maps HTTP failures to ActionError.Reaper" {
+    provide { http.Client.Stub(.empty()) } {
+        http.ClientStubCtrl.on_get("/_/40630;1013", 200, "")
+        http.ClientStubCtrl.on_get("/_/40667;40630", 500, "boom")
+        let state = AppState {
+            reaper: reaper_handler.ReaperSession.new("http://127.0.0.1:8080"),
+            status: "Ready",
+        }
+        send_reaper(state, [reaper_handler.Command.ResetCursor, reaper_handler.Command.Record])?
+        assert (try send_reaper(state, [reaper_handler.Command.Stop, reaper_handler.Command.ResetCursor])) is .Err(ActionError.Reaper)
+    }
+}
+
+test "draw renders status and routes Record and Stop buttons" {
+    let state = AppState {
+        reaper: reaper_handler.ReaperSession.new("http://127.0.0.1:8080"),
+        status: "Ready",
+    }
+    let app = tui.TestApp.new<Msg>(40, 8)
+    app.draw { mut v => draw(state, mut v) }
+    assert app.contains("Ready")
+    assert app.contains("Start Recording")
+    assert app.contains("Stop Recording")
+    assert app.press(terminal.KEY_ENTER, 0) is .Some(i) && app.rt.view.msgs[i] is Msg.Record
+    let _ = app.press(terminal.KEY_TAB, 0)
+    assert app.press(terminal.KEY_ENTER, 0) is .Some(j) && app.rt.view.msgs[j] is Msg.Stop
+}
